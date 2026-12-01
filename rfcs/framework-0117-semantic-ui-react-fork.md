@@ -15,6 +15,12 @@ As a developer, I want to be able to use the latest version of React, and create
 
 ## Detailed design
 
+### Alternative fork
+
+### Fork name
+
+### Modules adoption
+
 ## Example
 
 ## How we teach this
