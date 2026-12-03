@@ -3,14 +3,15 @@
 - Authors: Victor Ciurana
 - ~20 min read
 
-# Account deletion and personal data labelling
+# Account deletion, personal data export and personal data labelling (**WIP**)
 
 ## Summary
 
-This RFC proposes 3 main things that go hand in hand:
+This RFC proposes 4 main things that go hand in hand:
 1. The ability for a user to delete their own account from the account settings page.
-2. The ability for an admin to delete a user from the admin page.
-3. The labelling of all personal user data throughout all of Invenio.
+2. The ability for a user to download all of their personal data.
+3. The ability for an admin to delete a user from the admin page.
+4. The labelling of all personal user data throughout all of invenio.
 
 The labels are what make 1 and 2 possible: the code that deletes a user's data is generated from them, so nobody has to keep a deletion script up to date.
 
@@ -20,6 +21,7 @@ The labels are what make 1 and 2 possible: the code that deletes a user's data i
     * I want to delete my account.
     * I want all my personal data to be removed.
     * I don't want to have to contact support or the project admin to ask them to delete my account.
+    * I want to download all my personal data.
 * From the admin perspective:
     * I want to be able to delete a user from the admin page.
     * I want to be able to delete a user and I'm not a technical person.
@@ -54,33 +56,33 @@ The labels are what make 1 and 2 possible: the code that deletes a user's data i
 
 ### What the user and the admin see
 
-On the user side we have a new "danger zone":
-![](https://codimd.web.cern.ch/uploads/upload_6bda0cf722a76b72045f2d0e19dc6517.png)
+On the user side we have 2 new sections on his profile, one for downloading personal data and a "danger zone":
+![](0115/download-data-3-profile.png)
 
-Clicking "Delete account" shows a summary of the data that will be deleted:
-![](https://codimd.web.cern.ch/uploads/upload_f31e86a19ec8631068187dc0f8c383d9.png)
+Clicking "Delete account" shows a summary of the data that will be deleted, and a button to allow the user the download of all his personal data:
+![](0115/download-data-1-deletion-summary.png)
 
 If the user can't delete their account right now, we tell them why. There are 2 checks (blockers) before deleting:
 1. They own no published records that are older than 30 days.
 2. They are not the only owner of a community.
 
-![](https://codimd.web.cern.ch/uploads/upload_d0e2ec4b23ee730c21eaf6e083e9e2ff.png)
+![](0115/03-deletion-blocked.png)
 
 Records younger than 30 days don't block the deletion and don't need to be transferred to another user. They are tombstoned, like a record an admin removes. The 30 days can be changed with `RDM_USER_DELETION_RECORD_AGE_DAYS`.
 
-If they are able to delete their account, they get an email with a link to the following page. It reminds them of the data that will be deleted and has a final button to confirm:
-![](https://codimd.web.cern.ch/uploads/upload_3f9fcb42c576016d0fcec00c53edbb90.png)
+If they are able to delete their account, they get an email with a link to the following page. It reminds them of the data that will be deleted and has a final button to confirm, they are also asked if they want to download a copy of their data before deleting the account:
+![](0115/download-data-2-final-confirmation.png)
 
 Once deleted, the comments from the user appear as follows:
-![](https://codimd.web.cern.ch/uploads/upload_684260f7c5765d409eed540deea9122c.png)
+![](0115/05-deleted-user.png)
 
 The admin page also gets a button to delete users:
-![](https://codimd.web.cern.ch/uploads/upload_ae49855699e3e3f7c1bf39e9091b06cc.png)
+![](0115/06-admin-delete-action.png)
 
 The admin also gets a summary of the data before the final deletion:
-![](https://codimd.web.cern.ch/uploads/upload_02d73619742596e626895e4b09814b75.png)
+![](0115/07-admin-delete-summary.png)
 
-Endpoints (sketch, names open):
+### Endpoints (sketch, names open):
 
 ```
 GET   /api/users/me/deletion          → summary: what will be deleted, what stays,
@@ -88,6 +90,7 @@ GET   /api/users/me/deletion          → summary: what will be deleted, what st
 POST  /api/users/me/deletion          → request deletion, sends the email
 GET   /account/delete/<token>         → final "Delete" page
 POST  /api/users/me/deletion/confirm  → runs the deletion as a background task
+GET   /api/users/me/personal-data     → runs a background task that collects all the personal data and sends an email with a zip that contains all the data.
 ```
 
 ### What is deleted and what stays
@@ -163,11 +166,11 @@ Keys inside JSON columns are labelled on the schema that writes them: the marshm
 ### How the labels are checked
 
 The current relationships to the user in Postgres look like this:
-![](https://codimd.web.cern.ch/uploads/upload_cbfc771d21e10c4f107549c12cb20c50.png)
+![](0115/user-fk-graph.png)
 
 The check is designed to stop new FK data from being added to this graph without labels, for example:
 
-![](https://codimd.web.cern.ch/uploads/upload_09795282ba95b2cfc4629692ca87a0a7.png)
+![](0115/user-fk-graph-examples.png)
 
 At startup, SQLAlchemy fires the `after_configured` event once all models are loaded. `invenio-accounts` listens to it, finds every table linked to the user and checks their labels:
 
@@ -250,7 +253,7 @@ When a user is deleted:
 | Anonymized (still there) | Reindexed. The new document has no scrubbed data. |
 | Deleted | Deleted. |
 
-![](https://codimd.web.cern.ch/uploads/upload_887fa4b9dadf746211ff6c3a1aa0eaa5.png)
+![](0115/opensearch-deletion-flow.png)
 
 
 For example, the `users` document before and after:
@@ -362,6 +365,59 @@ There are some scenarios where a developer might add new fields with user data a
 
 2. **Problem**: An OpenSearch index with no table behind it. The same problem as before, but in OpenSearch.
     - Solution: Every such index declares its policy in its mapping, the same way tables do with `__table_args__`: `"mappings": {"_meta": {"user_data": <value>}}`. Indexes built from a table use `register_index()` instead.
+
+### Personal data download
+The user will have 3 places where he can request all his personal data, as shown in [How the proposed changes look for the user and the admin](#how-the-proposed-changes-look-for-the-user-and-the-admin).:
+1. A button in the first preview that shows what data will be deleted if he clicks on the "danger zone" delete.
+2. A button in the second preview that shows what data will be deleted in the final page the user sees after clicking the email that navigates to the final confirmation page.
+3. A button in his profile page under `/account/settings/profile`.
+
+The same function that is triggered with `@event.listens_for(Mapper, "after_configured")` at app startaup will also build the download queries from all the labels in the code, instead of building DELETE staements here we build SELECT ones.
+
+When the user clicks in one of the buttons a task will run to start building the zip file and send it once is done via email.
+
+For data in Postgress csv files will be created, and for the OpenSearch data it will be sent as JSON.
+
+There is no current indication that the generated zip will exceed the size limit some email clients allow.
+
+
+### Who comes first?
+
+
+We have 2 actions that can be triggered simultaniously and cause some consistency problems. For example, if a personal data download starts building the zip file while the delete query is ran. 
+
+Since the personal data might be fast to download the better option might be to block the delete button while the front end waits for the response of the download, making it sync.
+
+
+<details>
+<summary><-- CLICK THIS ARROW - More elaborated proposal if we find that the user download can take some time to process:</summary>
+To prevent this from happening a new table will be created to store the state of what action is ongoing.
+
+Example just delete:
+```mermaid
+flowchart TD
+    A[Delete task starts] --> B[Table: none -> deleting]
+    B --> C[Delete user data]
+    C --> D[Table: deleting -> deleted]
+```
+
+Example download then delete:
+```mermaid
+flowchart TD
+    A[Download task starts] --> B[Table: none -> building_zip]
+    B --> C[Building ZIP]
+    C --> D[Table: building_zip -> none]
+
+    E[Delete task starts] -->F{Table state?}
+    F -- building_zip -->G[Wait 60 s]
+    G --> F
+    F -- none --> H[Table: none -> deleting]
+    H --> I[Delete user data and ZIPs]
+    I --> J[Table: deleting -> deleted]
+
+    D -.frees the table.-> F
+```
+</details>
 
 ### Configuration
 
